@@ -1,7 +1,7 @@
 name: Deploy previews
 
 # Only in skagedal/pauseai-se; see fork-preview-build.yml. Publishes the preview
-# of each open pull request at https://skagedal.github.io/pauseai-se/pr/<number>/.
+# of each open pull request at https://skagedal.github.io/pauseai-se/pr-preview/<number>/.
 # It runs from main and only copies the files the builds left: nothing from a
 # pull request is run here.
 on:
@@ -36,16 +36,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          mkdir -p site/pr
+          mkdir -p site/pr-preview
           echo '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Previews</title><p>Previews of changes to <a href="https://pauseai.se">pauseai.se</a>.</p>' > site/index.html
           numbers=""
           while read -r number sha; do
             run=$(gh api "repos/$GH_REPO/actions/workflows/fork-preview-build.yml/runs?event=pull_request&status=success&head_sha=$sha" --jq '.workflow_runs[0].id // empty' || true)
-            if [ -n "$run" ] && gh run download "$run" --name preview --dir "site/pr/$number"; then
+            if [ -n "$run" ] && gh run download "$run" --name fork-preview --dir "site/pr-preview/$number"; then
               numbers="$numbers $number"
             else
               echo "No build of #$number at $sha to preview"
-              rm -rf "site/pr/$number"
+              rm -rf "site/pr-preview/$number"
             fi
           done < <(gh pr list --state open --limit 100 --json number,headRefOid,isCrossRepository \
             --jq '.[] | select(.isCrossRepository | not) | "\(.number) \(.headRefOid)"')
@@ -81,7 +81,7 @@ jobs:
           NUMBERS: ${{ needs.collect.outputs.previews }}
         run: |
           for number in $NUMBERS; do
-            url="https://skagedal.github.io/pauseai-se/pr/$number/"
+            url="https://skagedal.github.io/pauseai-se/pr-preview/$number/"
             comments=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
             case "$comments" in
               *"$url"*) ;;
