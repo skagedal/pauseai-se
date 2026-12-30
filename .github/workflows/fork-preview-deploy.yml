@@ -1,0 +1,90 @@
+name: Deploy previews
+
+# Only in skagedal/pauseai-se; see fork-preview-build.yml. Publishes the preview
+# of each open pull request at https://skagedal.github.io/pauseai-se/pr/<number>/.
+# It runs from main and only copies the files the builds left: nothing from a
+# pull request is run here.
+on:
+  workflow_run:
+    workflows: ["Build preview"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: >-
+      github.repository == 'skagedal/pauseai-se' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      previews: ${{ steps.previews.outputs.numbers }}
+    steps:
+      - name: Collect the latest build of each open pull request
+        id: previews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p site/pr
+          echo '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Previews</title><p>Previews of changes to <a href="https://pauseai.se">pauseai.se</a>.</p>' > site/index.html
+          numbers=""
+          while read -r number sha; do
+            run=$(gh api "repos/$GH_REPO/actions/workflows/fork-preview-build.yml/runs?event=pull_request&status=success&head_sha=$sha" --jq '.workflow_runs[0].id // empty')
+            if [ -n "$run" ] && gh run download "$run" --name preview --dir "site/pr/$number"; then
+              numbers="$numbers $number"
+            else
+              echo "No build of #$number at $sha to preview"
+              rm -rf "site/pr/$number"
+            fi
+          done < <(gh pr list --state open --limit 100 --json number,headRefOid,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | "\(.number) \(.headRefOid)"')
+          echo "numbers=$numbers" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    needs: collect
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  link:
+    needs: [collect, deploy]
+    if: needs.collect.outputs.previews != ''
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Add the link to each description that lacks it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBERS: ${{ needs.collect.outputs.previews }}
+        run: |
+          for number in $NUMBERS; do
+            url="https://skagedal.github.io/pauseai-se/pr/$number/"
+            body=$(gh api "repos/$GH_REPO/pulls/$number" --jq '.body // ""')
+            case "$body" in
+              *"$url"*) ;;
+              *) printf 'Preview: %s\n\n%s' "$url" "$body" | gh api -X PATCH "repos/$GH_REPO/pulls/$number" -F body=@- --silent ;;
+            esac
+          done
