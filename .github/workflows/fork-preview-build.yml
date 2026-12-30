@@ -13,7 +13,7 @@ jobs:
     if: github.repository == 'skagedal/pauseai-se'
     runs-on: ubuntu-latest
     env:
-      BASE: /pauseai-se/pr/${{ github.event.pull_request.number }}
+      BASE: /pauseai-se/pr-preview/${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -25,13 +25,19 @@ jobs:
         run: |
           sed -i "s|^const site = .*|const site = 'https://skagedal.github.io'|; s|^const base = .*|const base = '$BASE'|" astro.config.mjs
           grep -qF "const base = '$BASE'" astro.config.mjs
+      # The site's own preview code expects pauseai.se/pr-preview/<number>/.
+      - name: Fit the preview notice to the fork's address
+        run: |
+          sed -i "s|startsWith('/pr-preview/')|startsWith('/pauseai-se/pr-preview/')|" src/layouts/Base.astro
+          sed -i "s|split('/')\[2\]|split('/')[3]|; s|github.com/pauseai-sverige/pauseai-se/pull/|github.com/$GITHUB_REPOSITORY/pull/|" src/components/PreviewNotice.astro
       - run: npm run build
-      - name: Keep visitor statistics and search engines out
+      - name: Check that the site knows it is a preview
         run: |
           rm -f dist/CNAME
-          find dist -name '*.html' -exec sed -i -E 's|<script[^>]*data-goatcounter[^>]*></script>||g; s|<head>|<head><meta name="robots" content="noindex">|' {} +
+          grep -q 'content="noindex"' dist/index.html
+          grep -qF "github.com/$GITHUB_REPOSITORY/pull/${BASE##*/}\"" dist/index.html
           ! grep -rl 'data-goatcounter' dist --include='*.html'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: preview
+          name: fork-preview
           path: dist
