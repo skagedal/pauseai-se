@@ -40,7 +40,7 @@ jobs:
           echo '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Previews</title><p>Previews of changes to <a href="https://pauseai.se">pauseai.se</a>.</p>' > site/index.html
           numbers=""
           while read -r number sha; do
-            run=$(gh api "repos/$GH_REPO/actions/workflows/fork-preview-build.yml/runs?event=pull_request&status=success&head_sha=$sha" --jq '.workflow_runs[0].id // empty')
+            run=$(gh api "repos/$GH_REPO/actions/workflows/fork-preview-build.yml/runs?event=pull_request&status=success&head_sha=$sha" --jq '.workflow_runs[0].id // empty' || true)
             if [ -n "$run" ] && gh run download "$run" --name preview --dir "site/pr/$number"; then
               numbers="$numbers $number"
             else
@@ -74,7 +74,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - name: Add the link to each description that lacks it
+      - name: Comment with the link on each pull request that lacks it
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -82,9 +82,9 @@ jobs:
         run: |
           for number in $NUMBERS; do
             url="https://skagedal.github.io/pauseai-se/pr/$number/"
-            body=$(gh api "repos/$GH_REPO/pulls/$number" --jq '.body // ""')
-            case "$body" in
+            comments=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            case "$comments" in
               *"$url"*) ;;
-              *) printf 'Preview: %s\n\n%s' "$url" "$body" | gh api -X PATCH "repos/$GH_REPO/pulls/$number" -F body=@- --silent ;;
+              *) gh api "repos/$GH_REPO/issues/$number/comments" -f body="Förhandsvisning: $url" --silent ;;
             esac
           done
